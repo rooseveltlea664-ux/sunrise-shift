@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { DayScheduleRecord, ShiftDefinition, TaskItem } from '../types/shift';
-import { Briefcase, MessageSquare, Bell, Plus, Trash2, Edit3, Check } from 'lucide-react';
+import { DayScheduleRecord, ShiftDefinition, TaskItem, MemoMessage } from '../types/shift';
+import { Briefcase, MessageSquare, Bell, Plus, Trash2, Edit3, Check, Send, X } from 'lucide-react';
 
 interface Props {
   dateStr: string;
@@ -21,6 +21,7 @@ export const SelectedDaySheet: React.FC<Props> = ({
   userNames,
 }) => {
   const [newText, setNewText] = useState('');
+  const [newMemoText, setNewMemoText] = useState('');
   const [editingPerson, setEditingPerson] = useState<'A' | 'B' | null>(null);
 
   const currentRecord: DayScheduleRecord = record || {
@@ -29,7 +30,64 @@ export const SelectedDaySheet: React.FC<Props> = ({
     shiftBId: 'shift_rest',
     personalNotes: [],
     sharedMemo: '',
+    sharedMessages: [],
     alarmEnabled: true,
+  };
+
+  const chatMessages: MemoMessage[] = React.useMemo(() => {
+    if (currentRecord.sharedMessages && currentRecord.sharedMessages.length > 0) {
+      return currentRecord.sharedMessages;
+    }
+    if (currentRecord.sharedMemo && currentRecord.sharedMemo.trim()) {
+      return [
+        {
+          id: 'legacy_memo',
+          senderRole: userNames.currentUserRole === 'A' ? 'B' : 'A',
+          text: currentRecord.sharedMemo.trim(),
+          createdAt: '历史留言',
+        },
+      ];
+    }
+    return [];
+  }, [currentRecord.sharedMessages, currentRecord.sharedMemo, userNames.currentUserRole]);
+
+  const handleSendMemo = () => {
+    const trimmed = newMemoText.trim();
+    if (!trimmed) return;
+    const now = new Date();
+    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const nextMsg: MemoMessage = {
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      senderRole: userNames.currentUserRole,
+      text: trimmed,
+      createdAt: timeStr,
+    };
+    const nextMessages = [...chatMessages.filter(m => m.id !== 'legacy_memo' || currentRecord.sharedMessages?.length), nextMsg];
+    const summaryText = nextMessages
+      .map(m => `${m.senderRole === 'A' ? userNames.userNameA : userNames.userNameB}: ${m.text}`)
+      .join('\n');
+    onUpdateRecord({
+      ...currentRecord,
+      sharedMessages: nextMessages,
+      sharedMemo: summaryText,
+    });
+    setNewMemoText('');
+  };
+
+  const handleDeleteMemo = (msgId: string) => {
+    if (msgId === 'legacy_memo') {
+      onUpdateRecord({ ...currentRecord, sharedMessages: [], sharedMemo: '' });
+      return;
+    }
+    const nextMessages = chatMessages.filter(m => m.id !== msgId);
+    const summaryText = nextMessages
+      .map(m => `${m.senderRole === 'A' ? userNames.userNameA : userNames.userNameB}: ${m.text}`)
+      .join('\n');
+    onUpdateRecord({
+      ...currentRecord,
+      sharedMessages: nextMessages,
+      sharedMemo: summaryText,
+    });
   };
 
   const shiftA = shiftsMap[currentRecord.shiftAId];
@@ -283,21 +341,79 @@ export const SelectedDaySheet: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* 双人共享留言板 */}
-      <div className="p-2 rounded-xl bg-white/60 border border-gray-100 flex items-start gap-1.5 motion-press">
-        <MessageSquare className="w-3.5 h-3.5 text-tealpartner-600 mt-0.5" />
-        <div className="flex-1 text-xs">
-          <div className="flex items-center justify-between mb-1">
-            <span className="font-semibold text-gray-700 text-[11px]">双人交班便签 (双方同步)</span>
-            <span className="text-[9px] text-gray-400">实时保存</span>
-          </div>
-          <textarea
-            value={currentRecord.sharedMemo}
-            onChange={e => onUpdateRecord({ ...currentRecord, sharedMemo: e.target.value })}
-            placeholder="写下给对方的温馨提示..."
-            className="w-full text-[11px] text-gray-600 leading-tight bg-transparent border-none resize-none focus:outline-none focus:ring-0 placeholder-gray-400"
-            rows={2}
+      {/* 双人交班便签（对话气泡样式） */}
+      <div className="p-2.5 rounded-2xl bg-white/70 dark:bg-zinc-900/50 border border-gray-200/70 dark:border-zinc-700/60 space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="font-bold text-gray-800 dark:text-zinc-100 text-[11px] flex items-center gap-1.5">
+            <MessageSquare className="w-3.5 h-3.5 text-tealpartner-600" />
+            <span>双人交班便签 (双方同步)</span>
+          </span>
+          <span className="text-[9px] text-gray-400 bg-gray-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded-full">
+            当前视角：{userNames.currentUserRole === 'A' ? userNames.userNameA : userNames.userNameB} (右侧)
+          </span>
+        </div>
+
+        <div className="max-h-44 overflow-y-auto space-y-2 px-0.5 py-1">
+          {chatMessages.length === 0 ? (
+            <div className="text-center py-3 text-[10px] text-gray-400">
+              还没有交班留言，发一条给对方吧～
+            </div>
+          ) : (
+            chatMessages.map(msg => {
+              const isMine = msg.senderRole === userNames.currentUserRole;
+              const senderName = msg.senderRole === 'A' ? userNames.userNameA : userNames.userNameB;
+              return (
+                <div
+                  key={msg.id}
+                  className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
+                >
+                  <div className="text-[9px] text-gray-400 mb-0.5 px-1">
+                    {senderName} · {msg.createdAt}
+                  </div>
+                  <div className={`flex items-end gap-1 max-w-[85%] group ${isMine ? 'flex-row-reverse' : 'flex-row'}`}>
+                    <div
+                      className={`px-3 py-1.5 rounded-2xl text-[11px] leading-snug break-words shadow-sm ${
+                        isMine
+                          ? 'bg-gradient-to-br from-sunrise-500 to-sunrise-600 text-white rounded-tr-sm'
+                          : 'bg-white dark:bg-zinc-800 text-gray-800 dark:text-zinc-100 border border-gray-200/80 dark:border-zinc-700 rounded-tl-sm'
+                      }`}
+                    >
+                      {msg.text}
+                    </div>
+                    {isMine && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteMemo(msg.id)}
+                        title="撤回/删除"
+                        className="p-0.5 text-gray-300 hover:text-red-500 opacity-70 hover:opacity-100 transition-opacity"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 pt-1 border-t border-gray-100 dark:border-zinc-800">
+          <input
+            type="text"
+            value={newMemoText}
+            onChange={e => setNewMemoText(e.target.value)}
+            onKeyDown={e => e.key === 'Enter' && handleSendMemo()}
+            placeholder="写下给对方的交班提示..."
+            className="flex-1 text-[11px] px-2.5 py-1.5 bg-white dark:bg-zinc-800 rounded-xl border border-gray-200 dark:border-zinc-700 focus:outline-none focus:ring-1 focus:ring-sunrise-500"
           />
+          <button
+            type="button"
+            onClick={handleSendMemo}
+            className="px-2.5 py-1.5 bg-tealpartner-600 hover:bg-tealpartner-700 text-white text-[10px] rounded-xl font-bold motion-press flex items-center gap-1 shrink-0"
+          >
+            <Send className="w-3 h-3" />
+            <span>发送</span>
+          </button>
         </div>
       </div>
     </motion.div>

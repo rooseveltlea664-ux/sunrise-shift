@@ -22,12 +22,20 @@ export interface TaskItem {
   createdAt: string;
 }
 
+export interface MemoMessage {
+  id: string;
+  senderRole: 'A' | 'B';
+  text: string;
+  createdAt: string;
+}
+
 export interface DayScheduleRecord {
   dateStr: string; // "2026-10-04"
   shiftAId: string;
   shiftBId: string;
   personalNotes: TaskItem[];
   sharedMemo: string;
+  sharedMessages?: MemoMessage[];
   alarmEnabled: boolean;
 }
 

@@ -161,13 +161,29 @@ export const detectSyncChanges = (
       });
     }
 
-    const localMemo = (localRec?.sharedMemo || '').trim();
-    const cloudMemo = (cloudRec.sharedMemo || '').trim();
-    if (cloudMemo !== localMemo && cloudMemo.length > 0) {
-      memoChanges.push({
-        dateStr,
-        memo: cloudMemo,
-      });
+    const localMessages = localRec?.sharedMessages || [];
+    const cloudMessages = cloudRec.sharedMessages || [];
+    if (cloudMessages.length > 0) {
+      const localIds = new Set(localMessages.map(m => m.id));
+      const newMsgs = cloudMessages.filter(m => !localIds.has(m.id));
+      if (newMsgs.length > 0) {
+        const formatted = newMsgs
+          .map(m => `${m.senderRole === 'A' ? userNames.userNameA : userNames.userNameB}: ${m.text}`)
+          .join('\n');
+        memoChanges.push({
+          dateStr,
+          memo: formatted,
+        });
+      }
+    } else {
+      const localMemo = (localRec?.sharedMemo || '').trim();
+      const cloudMemo = (cloudRec.sharedMemo || '').trim();
+      if (cloudMemo !== localMemo && cloudMemo.length > 0) {
+        memoChanges.push({
+          dateStr,
+          memo: cloudMemo,
+        });
+      }
     }
   }
 
