@@ -341,55 +341,70 @@ export const SelectedDaySheet: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* 双人交班便签（对话气泡样式） */}
-      <div className="p-2.5 rounded-2xl bg-white/70 dark:bg-zinc-900/50 border border-gray-200/70 dark:border-zinc-700/60 space-y-2">
-        <div className="flex items-center justify-between">
+      {/* 双人交班便签（微信对话气泡样式） */}
+      <div className="rounded-2xl overflow-hidden border border-gray-200/80 dark:border-zinc-700/60 bg-[#EDEDED]/90 dark:bg-zinc-900/75">
+        <div className="flex items-center justify-between px-3 py-2 bg-white/80 dark:bg-zinc-900/90 border-b border-gray-200/70 dark:border-zinc-800">
           <span className="font-bold text-gray-800 dark:text-zinc-100 text-[11px] flex items-center gap-1.5">
-            <MessageSquare className="w-3.5 h-3.5 text-tealpartner-600" />
+            <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
             <span>双人交班便签 (双方同步)</span>
           </span>
-          <span className="text-[9px] text-gray-400 bg-gray-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded-full">
-            当前视角：{userNames.currentUserRole === 'A' ? userNames.userNameA : userNames.userNameB} (右侧)
+          <span className="text-[9px] text-gray-500 dark:text-zinc-400 bg-gray-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded-full">
+            我：{userNames.currentUserRole === 'A' ? userNames.userNameA : userNames.userNameB} (右侧)
           </span>
         </div>
 
-        <div className="max-h-44 overflow-y-auto space-y-2 px-0.5 py-1">
+        <div className="max-h-52 overflow-y-auto space-y-2.5 p-2.5">
           {chatMessages.length === 0 ? (
-            <div className="text-center py-3 text-[10px] text-gray-400">
-              还没有交班留言，发一条给对方吧～
+            <div className="text-center py-4 text-[10px] text-gray-400">
+              还没有交班留言，像微信一样发一条给对方吧～
             </div>
           ) : (
             chatMessages.map(msg => {
               const isMine = msg.senderRole === userNames.currentUserRole;
               const senderName = msg.senderRole === 'A' ? userNames.userNameA : userNames.userNameB;
+              const avatarChar = (senderName || (msg.senderRole === 'A' ? 'A' : 'B')).slice(0, 1);
               return (
                 <div
                   key={msg.id}
-                  className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
+                  className={`flex items-start gap-2 ${isMine ? 'flex-row-reverse' : 'flex-row'}`}
                 >
-                  <div className="text-[9px] text-gray-400 mb-0.5 px-1">
-                    {senderName} · {msg.createdAt}
+                  {/* 微信风格圆角头像 */}
+                  <div
+                    className={`w-7 h-7 rounded-lg flex items-center justify-center text-[11px] font-bold shrink-0 shadow-sm ${
+                      isMine
+                        ? 'bg-gradient-to-br from-sunrise-500 to-sunrise-600 text-white'
+                        : 'bg-gradient-to-br from-tealpartner-500 to-tealpartner-600 text-white'
+                    }`}
+                  >
+                    {avatarChar}
                   </div>
-                  <div className={`flex items-end gap-1 max-w-[85%] group ${isMine ? 'flex-row-reverse' : 'flex-row'}`}>
-                    <div
-                      className={`px-3 py-1.5 rounded-2xl text-[11px] leading-snug break-words shadow-sm ${
-                        isMine
-                          ? 'bg-gradient-to-br from-sunrise-500 to-sunrise-600 text-white rounded-tr-sm'
-                          : 'bg-white dark:bg-zinc-800 text-gray-800 dark:text-zinc-100 border border-gray-200/80 dark:border-zinc-700 rounded-tl-sm'
-                      }`}
-                    >
-                      {msg.text}
+
+                  {/* 昵称、时间与聊天气泡 */}
+                  <div className={`flex flex-col max-w-[75%] ${isMine ? 'items-end' : 'items-start'}`}>
+                    <div className="text-[9px] text-gray-400 mb-0.5 px-0.5">
+                      {senderName} · {msg.createdAt}
                     </div>
-                    {isMine && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteMemo(msg.id)}
-                        title="撤回/删除"
-                        className="p-0.5 text-gray-300 hover:text-red-500 opacity-70 hover:opacity-100 transition-opacity"
+                    <div className={`flex items-center gap-1 group ${isMine ? 'flex-row-reverse' : 'flex-row'}`}>
+                      <div
+                        className={`relative px-3 py-1.5 rounded-xl text-[11.5px] leading-snug break-words shadow-sm ${
+                          isMine
+                            ? 'bg-[#95EC69] text-gray-900 rounded-tr-none'
+                            : 'bg-white dark:bg-zinc-800 text-gray-800 dark:text-zinc-100 rounded-tl-none'
+                        }`}
                       >
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
+                        {msg.text}
+                      </div>
+                      {isMine && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteMemo(msg.id)}
+                          title="撤回/删除"
+                          className="p-0.5 text-gray-400 hover:text-red-500 opacity-60 hover:opacity-100 transition-opacity"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -397,19 +412,19 @@ export const SelectedDaySheet: React.FC<Props> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 pt-1 border-t border-gray-100 dark:border-zinc-800">
+        <div className="flex items-center gap-1.5 p-2 bg-[#F7F7F7] dark:bg-zinc-900/95 border-t border-gray-200/80 dark:border-zinc-800">
           <input
             type="text"
             value={newMemoText}
             onChange={e => setNewMemoText(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && handleSendMemo()}
-            placeholder="写下给对方的交班提示..."
-            className="flex-1 text-[11px] px-2.5 py-1.5 bg-white dark:bg-zinc-800 rounded-xl border border-gray-200 dark:border-zinc-700 focus:outline-none focus:ring-1 focus:ring-sunrise-500"
+            placeholder="输入交班留言..."
+            className="flex-1 text-[11px] px-2.5 py-1.5 bg-white dark:bg-zinc-800 rounded-lg border border-gray-200/80 dark:border-zinc-700 focus:outline-none focus:ring-1 focus:ring-emerald-500"
           />
           <button
             type="button"
             onClick={handleSendMemo}
-            className="px-2.5 py-1.5 bg-tealpartner-600 hover:bg-tealpartner-700 text-white text-[10px] rounded-xl font-bold motion-press flex items-center gap-1 shrink-0"
+            className="px-3 py-1.5 bg-[#07C160] hover:bg-[#06AD56] text-white text-[11px] rounded-lg font-bold motion-press flex items-center gap-1 shrink-0"
           >
             <Send className="w-3 h-3" />
             <span>发送</span>
