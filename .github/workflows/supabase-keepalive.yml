@@ -1,0 +1,23 @@
+name: Supabase Keep-Alive
+
+on:
+  schedule:
+    # Run every 3 days at 04:00 UTC to prevent Supabase free-tier auto-pause (7-day inactivity limit)
+    - cron: '0 4 */3 * *'
+  workflow_dispatch:
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase REST API
+        run: |
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+            "https://hoqyfqxrjubxtgbdnidn.supabase.co/rest/v1/sync_rooms?select=room_code&limit=1" \
+            -H "apikey: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhvcXlmcXhyanVieHRnYmRuaWRuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE0MjE4NTgsImV4cCI6MjEwNjk5Nzg1OH0.c0bl4BOKa-Lu4MI4ZdFVR0LbYy8-9j9ju1mhn4uXJDw" \
+            -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhvcXlmcXhyanVieHRnYmRuaWRuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE0MjE4NTgsImV4cCI6MjEwNjk5Nzg1OH0.c0bl4BOKa-Lu4MI4ZdFVR0LbYy8-9j9ju1mhn4uXJDw")
+          echo "Supabase ping HTTP status: $STATUS"
+          if [ "$STATUS" -ge 400 ]; then
+            echo "Supabase keep-alive failed with status $STATUS"
+            exit 1
+          fi
