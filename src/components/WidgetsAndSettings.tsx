@@ -143,7 +143,27 @@ export const WidgetsAndSettings: React.FC<Props> = ({
                 {isSyncing ? '请稍候...' : (syncCode ? `已绑定: ${syncCode} (点击断开)` : '生成我的连接码')}
               </button>
               
-              {!syncCode && (
+              {syncCode ? (
+                <button
+                  onClick={async () => {
+                    setIsSyncing(true);
+                    const data = await pullFromCloud(syncCode);
+                    setIsSyncing(false);
+                    if (data) {
+                      if (data.schedules_json || data.shifts_json) {
+                        onCloudDataReceived(data.schedules_json, data.shifts_json);
+                      }
+                      alert('✅ 已完成云端数据拉取同步！');
+                    } else {
+                      alert('❌ 拉取失败，请检查网络连接。');
+                    }
+                  }}
+                  disabled={isSyncing}
+                  className="flex-1 py-1.5 bg-white text-blue-600 border border-blue-200 rounded-lg text-[11px] font-bold shadow-sm motion-press hover:bg-blue-50 disabled:opacity-50"
+                >
+                  {isSyncing ? '同步中...' : '立即拉取同步'}
+                </button>
+              ) : (
                 <button 
                   onClick={async () => {
                     const code = prompt('请输入伴侣分享给您的 6 位配对码：');

@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { DayScheduleRecord, ShiftDefinition, TaskItem } from '../types/shift';
-import { Briefcase, MessageSquare, Bell, Plus, Heart, Trash2 } from 'lucide-react';
+import { Briefcase, MessageSquare, Bell, Plus, Trash2, Edit3, Check } from 'lucide-react';
 
 interface Props {
   dateStr: string;
   record: DayScheduleRecord | undefined;
+  shifts: ShiftDefinition[];
   shiftsMap: Record<string, ShiftDefinition>;
   onUpdateRecord: (updated: DayScheduleRecord) => void;
   userNames: { userNameA: string; userNameB: string; currentUserRole: 'A' | 'B' };
@@ -14,21 +15,20 @@ interface Props {
 export const SelectedDaySheet: React.FC<Props> = ({
   dateStr,
   record,
+  shifts,
   shiftsMap,
   onUpdateRecord,
   userNames,
 }) => {
   const [newText, setNewText] = useState('');
+  const [editingPerson, setEditingPerson] = useState<'A' | 'B' | null>(null);
 
   const currentRecord: DayScheduleRecord = record || {
     dateStr,
-    shiftAId: 'shift_morning',
+    shiftAId: 'shift_rest',
     shiftBId: 'shift_rest',
-    personalNotes: [
-      { id: '1', text: '早会交接危重患者病历与医嘱', completed: true, createdAt: '08:00' },
-      { id: '2', text: '14:00 巡检厂区2号流水线压力表', completed: false, createdAt: '14:00' },
-    ],
-    sharedMemo: '下班顺路取顺丰快递，保温杯已泡好菊花枸杞茶在玄关❤️',
+    personalNotes: [],
+    sharedMemo: '',
     alarmEnabled: true,
   };
 
@@ -73,6 +73,15 @@ export const SelectedDaySheet: React.FC<Props> = ({
     });
   };
 
+  const handleSelectShift = (person: 'A' | 'B', shiftId: string) => {
+    onUpdateRecord({
+      ...currentRecord,
+      shiftAId: person === 'A' ? shiftId : currentRecord.shiftAId,
+      shiftBId: person === 'B' ? shiftId : currentRecord.shiftBId,
+    });
+    setEditingPerson(null);
+  };
+
   return (
     <motion.div 
       key={dateStr}
@@ -109,6 +118,98 @@ export const SelectedDaySheet: React.FC<Props> = ({
           <Bell className="w-3 h-3" />
           <span>{currentRecord.alarmEnabled ? '闹钟自适应' : '已静音'}</span>
         </button>
+      </div>
+
+      {/* 单日排班快速调整 */}
+      <div className="space-y-1.5">
+        <div className="grid grid-cols-2 gap-2">
+          {([
+            { role: 'A' as const, label: userNames.userNameA, shift: shiftA },
+            { role: 'B' as const, label: userNames.userNameB, shift: shiftB },
+          ]).map(({ role, label, shift }) => {
+            const isEditing = editingPerson === role;
+            return (
+              <button
+                key={role}
+                type="button"
+                onClick={() => setEditingPerson(isEditing ? null : role)}
+                className={`flex items-center justify-between px-2.5 py-1.5 rounded-2xl border text-left transition-all motion-press ${
+                  isEditing
+                    ? 'border-sunrise-400 bg-sunrise-50/70 ring-1 ring-sunrise-400'
+                    : 'border-gray-200/80 bg-white/70 hover:bg-white'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-[9px] text-gray-400 truncate">{label} · 点击调班</div>
+                  <div className="flex items-center gap-1 mt-0.5">
+                    <span
+                      className="text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0"
+                      style={{
+                        backgroundColor: shift?.badgeBg || '#F3F4F6',
+                        color: shift?.textColor || '#4B5563',
+                      }}
+                    >
+                      {shift?.code || '休'}
+                    </span>
+                    <span className="text-[11px] font-bold text-gray-800 truncate">
+                      {shift?.name || '轮休'}
+                    </span>
+                  </div>
+                </div>
+                <Edit3 className={`w-3.5 h-3.5 shrink-0 ml-1 ${isEditing ? 'text-sunrise-500' : 'text-gray-400'}`} />
+              </button>
+            );
+          })}
+        </div>
+
+        <AnimatePresence initial={false}>
+          {editingPerson && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.2 }}
+              className="overflow-hidden"
+            >
+              <div className="p-2 rounded-2xl bg-gray-50/90 border border-gray-200/80 space-y-1.5">
+                <div className="text-[10px] font-bold text-gray-600">
+                  为 {editingPerson === 'A' ? userNames.userNameA : userNames.userNameB} 选择 {dateStr} 的班次：
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {shifts.map(s => {
+                    const activeId = editingPerson === 'A' ? currentRecord.shiftAId : currentRecord.shiftBId;
+                    const isSelected = activeId === s.id;
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => handleSelectShift(editingPerson, s.id)}
+                        className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-[10px] font-bold border transition-all motion-press ${
+                          isSelected
+                            ? 'ring-2 ring-sunrise-500 border-sunrise-500 shadow-sm'
+                            : 'border-gray-200 bg-white hover:border-gray-300'
+                        }`}
+                        style={{
+                          backgroundColor: isSelected ? s.badgeBg : undefined,
+                          color: s.textColor,
+                        }}
+                      >
+                        <span
+                          className="w-4 h-4 rounded-md flex items-center justify-center text-[9px] font-bold"
+                          style={{ backgroundColor: s.badgeBg, color: s.textColor }}
+                        >
+                          {s.code}
+                        </span>
+                        <span className="text-gray-800">{s.name}</span>
+                        {isSelected && <Check className="w-3 h-3 text-sunrise-600" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       {/* 个人工作专属备注 (To-Do 清单) */}

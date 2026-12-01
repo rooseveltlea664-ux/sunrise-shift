@@ -21,7 +21,18 @@ import {
   loadAlarms,
 } from './services/storageService';
 import { syncAlarmsNatively } from './services/alarmService';
-import { pushToCloud, pullFromCloud, getSyncRoomCode } from './services/syncService';
+import {
+  pushToCloud,
+  pullFromCloud,
+  getSyncRoomCode,
+  keepAliveSupabase,
+  detectSyncChanges,
+  getAckedSyncFingerprint,
+  acknowledgeSyncChanges,
+  loadPendingSyncChanges,
+  savePendingSyncChanges,
+  SyncChangeSummary,
+} from './services/syncService';
 import { Keyboard } from '@capacitor/keyboard';
 import { Preferences } from '@capacitor/preferences';
 import { LiquidNavbar } from './components/LiquidNavbar';
@@ -34,6 +45,7 @@ import { CycleSchedulerModal } from './components/CycleSchedulerModal';
 import { AnalyticsDashboard } from './components/AnalyticsDashboard';
 import { WidgetsAndSettings } from './components/WidgetsAndSettings';
 import { AlarmSettingsModal } from './components/AlarmSettingsModal';
+import { SyncChangeModal } from './components/SyncChangeModal';
 import { Calendar, Repeat, BarChart2, Settings, Palette } from 'lucide-react';
 
 export const App: React.FC = () => {
@@ -76,6 +88,7 @@ export const App: React.FC = () => {
   const [isCycleModalOpen, setIsCycleModalOpen] = useState(false);
   const [isAlarmModalOpen, setIsAlarmModalOpen] = useState(false);
   const [alarms, setAlarms] = useState<AlarmSettings>(() => loadAlarms());
+  const [pendingSyncChanges, setPendingSyncChanges] = useState<SyncChangeSummary | null>(() => loadPendingSyncChanges());
 
   // 外观个性化状态
   const [font, setFont] = useState<AppFontFamily>('modern');
@@ -159,6 +172,49 @@ export const App: React.FC = () => {
     }
   }, [themeMode]);
 
+  const applyCloudData = (
+    cloudSchedules: Record<string, DayScheduleRecord> | undefined,
+    cloudShifts: ShiftDefinition[] | undefined,
+    baselineSchedules: Record<string, DayScheduleRecord>
+  ) => {
+    const effectiveShifts = cloudShifts || shifts;
+    const effectiveShiftsMap = effectiveShifts.reduce((acc, s) => {
+      acc[s.id] = s;
+      return acc;
+    }, {} as Record<string, ShiftDefinition>);
+    if (cloudSchedules) {
+      const summary = detectSyncChanges(baselineSchedules, cloudSchedules, effectiveShiftsMap, userNames);
+      if (summary && summary.fingerprint !== getAckedSyncFingerprint()) {
+        savePendingSyncChanges(summary);
+        setPendingSyncChanges(summary);
+      }
+      setSchedules(cloudSchedules);
+      saveSchedules(cloudSchedules);
+    }
+    if (cloudShifts) {
+      setShifts(cloudShifts);
+      saveShifts(cloudShifts);
+    }
+  };
+
+  // Supabase 后台保活机制：启动时、切回前台时及定时检查心跳
+  useEffect(() => {
+    keepAliveSupabase();
+    const interval = setInterval(() => {
+      keepAliveSupabase();
+    }, 6 * 60 * 60 * 1000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        keepAliveSupabase();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
   // 同步原生闹钟
   useEffect(() => {
     syncAlarmsNatively(schedules, alarms, shiftsMap, userNames);
@@ -187,13 +243,8 @@ export const App: React.FC = () => {
       const rc = getSyncRoomCode();
       if (rc) {
         pullFromCloud(rc).then(data => {
-          if (data && data.schedules_json) {
-            setSchedules(data.schedules_json);
-            saveSchedules(data.schedules_json);
-          }
-          if (data && data.shifts_json) {
-            setShifts(data.shifts_json);
-            saveShifts(data.shifts_json);
+          if (data && (data.schedules_json || data.shifts_json)) {
+            applyCloudData(data.schedules_json, data.shifts_json, loaded);
           }
         });
       }
@@ -419,6 +470,7 @@ export const App: React.FC = () => {
                   <SelectedDaySheet
                     dateStr={selectedDate}
                     record={schedules[selectedDate]}
+                    shifts={shifts}
                     shiftsMap={shiftsMap}
                     onUpdateRecord={handleUpdateRecord}
                     userNames={userNames}
@@ -498,16 +550,7 @@ export const App: React.FC = () => {
                   onOpenAlarmModal={() => setIsAlarmModalOpen(true)}
                   themeMode={themeMode}
                   onThemeModeChange={setThemeMode}
-                  onCloudDataReceived={(cloudSchedules, cloudShifts) => {
-                    if (cloudSchedules) {
-                      setSchedules(cloudSchedules);
-                      saveSchedules(cloudSchedules);
-                    }
-                    if (cloudShifts) {
-                      setShifts(cloudShifts);
-                      saveShifts(cloudShifts);
-                    }
-                  }}
+                  onCloudDataReceived={(cloudSchedules, cloudShifts) => applyCloudData(cloudSchedules, cloudShifts, schedules)}
                 />
               )}
             </motion.div>
@@ -593,6 +636,15 @@ export const App: React.FC = () => {
           userNames={userNames}
           alarms={alarms}
           setAlarms={setAlarms}
+        />
+
+        {/* ?????????? */}
+        <SyncChangeModal
+          summary={pendingSyncChanges}
+          onAcknowledge={(fp) => {
+            acknowledgeSyncChanges(fp);
+            setPendingSyncChanges(null);
+          }}
         />
       </div>
     </div>
