@@ -47,16 +47,24 @@ export const clearSyncRoomCode = () => {
   window.dispatchEvent(new Event('sunrise-sync-room-changed'));
 };
 
+let activeRealtimeChannel: ReturnType<typeof supabase.channel> | null = null;
+let activeRealtimeRoomCode = '';
+
 /**
- * 订阅云端房间实时变更 (Supabase Realtime WebSocket)
+ * 订阅云端房间实时变更 (Supabase Realtime Broadcast + Postgres Changes 双通道)
  */
 export const subscribeToRoom = (
   roomCode: string,
-  onUpdate: (data: { schedules_json?: Record<string, DayScheduleRecord>; shifts_json?: ShiftDefinition[]; updated_at?: string }) => void
+  onUpdate: (data: { schedules_json?: Record<string, DayScheduleRecord>; shifts_json?: ShiftDefinition[]; updated_at?: string }) => void,
+  onSignal?: () => void
 ) => {
   if (!roomCode) return () => {};
   const channel = supabase
     .channel(`sync_room_${roomCode}`)
+    .on('broadcast', { event: 'sync_update' }, () => {
+      markSupabaseActive();
+      onSignal?.();
+    })
     .on(
       'postgres_changes',
       {
@@ -79,9 +87,31 @@ export const subscribeToRoom = (
     )
     .subscribe();
 
+  activeRealtimeChannel = channel;
+  activeRealtimeRoomCode = roomCode;
+
   return () => {
+    if (activeRealtimeChannel === channel) {
+      activeRealtimeChannel = null;
+      activeRealtimeRoomCode = '';
+    }
     supabase.removeChannel(channel);
   };
+};
+
+export const checkRoomUpdatedAt = async (roomCode: string): Promise<string | null> => {
+  if (!roomCode) return null;
+  try {
+    const { data, error } = await supabase
+      .from('sync_rooms')
+      .select('updated_at')
+      .eq('room_code', roomCode)
+      .maybeSingle();
+    if (error || !data) return null;
+    return data.updated_at || null;
+  } catch {
+    return null;
+  }
 };
 
 /**
@@ -177,13 +207,14 @@ export const pushToCloud = async (roomCode: string, schedules?: Record<string, D
       currentSchedules = mergeSchedulesMessages(currentSchedules, remoteData.schedules_json);
     }
 
+    const nextUpdatedAt = new Date().toISOString();
     const { error } = await supabase
       .from('sync_rooms')
       .upsert({
         room_code: roomCode,
         schedules_json: currentSchedules,
         shifts_json: currentShifts,
-        updated_at: new Date().toISOString()
+        updated_at: nextUpdatedAt
       }, { onConflict: 'room_code' });
 
     if (error) {
@@ -191,6 +222,15 @@ export const pushToCloud = async (roomCode: string, schedules?: Record<string, D
       return false;
     }
     markSupabaseActive();
+
+    // 主动发送 Broadcast 实时通知，让另一端（网页/App）毫秒级感知变更
+    if (activeRealtimeChannel && activeRealtimeRoomCode === roomCode) {
+      activeRealtimeChannel.send({
+        type: 'broadcast',
+        event: 'sync_update',
+        payload: { updated_at: nextUpdatedAt },
+      }).catch(() => {});
+    }
     return true;
   } catch (err) {
     console.error('Push exception:', err);

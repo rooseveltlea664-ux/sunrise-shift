@@ -33,6 +33,7 @@ import {
   savePendingSyncChanges,
   mergeSchedulesMessages,
   subscribeToRoom,
+  checkRoomUpdatedAt,
   SyncChangeSummary,
 } from './services/syncService';
 import { Keyboard } from '@capacitor/keyboard';
@@ -220,12 +221,16 @@ export const App: React.FC = () => {
     }
   };
 
-  // 无感实时双向同步：Supabase Realtime WebSocket + 10秒可见轮询 + 切回前台/联网即时拉取
+  // 无感实时双向同步：Supabase Realtime Broadcast/DB + 4秒轻量心跳检查 + 切回前台/联网即时拉取
   useEffect(() => {
     if (!activeRoomCode) return;
 
-    const pullLatestIfChanged = async () => {
+    const pullLatestIfChanged = async (forceCheck = false) => {
       if (isPushingRef.current) return;
+      if (!forceCheck) {
+        const remoteAt = await checkRoomUpdatedAt(activeRoomCode);
+        if (!remoteAt || remoteAt === lastCloudUpdatedAtRef.current) return;
+      }
       const data = await pullFromCloud(activeRoomCode);
       if (!data || isPushingRef.current) return;
       if (data.updated_at && data.updated_at === lastCloudUpdatedAtRef.current) return;
@@ -234,35 +239,55 @@ export const App: React.FC = () => {
       }
     };
 
-    const unsubscribe = subscribeToRoom(activeRoomCode, (data) => {
-      if (isPushingRef.current) return;
-      if (data.updated_at && data.updated_at === lastCloudUpdatedAtRef.current) return;
-      applyCloudData(data.schedules_json, data.shifts_json, schedulesRef.current, data.updated_at);
-    });
+    const unsubscribe = subscribeToRoom(
+      activeRoomCode,
+      (data) => {
+        if (isPushingRef.current) return;
+        if (data.updated_at && data.updated_at === lastCloudUpdatedAtRef.current) return;
+        applyCloudData(data.schedules_json, data.shifts_json, schedulesRef.current, data.updated_at);
+      },
+      () => {
+        pullLatestIfChanged(true);
+      }
+    );
 
     const pollTimer = setInterval(() => {
       if (document.visibilityState === 'visible') {
-        pullLatestIfChanged();
+        pullLatestIfChanged(false);
       }
-    }, 10000);
+    }, 4000);
 
     const onWake = () => {
       if (document.visibilityState === 'visible') {
-        pullLatestIfChanged();
+        pullLatestIfChanged(false);
       }
     };
+    const onFocusOrOnline = () => pullLatestIfChanged(false);
     document.addEventListener('visibilitychange', onWake);
-    window.addEventListener('focus', pullLatestIfChanged);
-    window.addEventListener('online', pullLatestIfChanged);
+    window.addEventListener('focus', onFocusOrOnline);
+    window.addEventListener('online', onFocusOrOnline);
 
     return () => {
       unsubscribe();
       clearInterval(pollTimer);
       document.removeEventListener('visibilitychange', onWake);
-      window.removeEventListener('focus', pullLatestIfChanged);
-      window.removeEventListener('online', pullLatestIfChanged);
+      window.removeEventListener('focus', onFocusOrOnline);
+      window.removeEventListener('online', onFocusOrOnline);
     };
   }, [activeRoomCode]);
+
+  // PWA Service Worker 更新自动生效，防止网页端长期停留在旧版缓存
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    let refreshing = false;
+    const onControllerChange = () => {
+      if (refreshing) return;
+      refreshing = true;
+      window.location.reload();
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+    return () => navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+  }, []);
 
   // Supabase 后台保活机制：启动时、切回前台时及定时检查心跳
   useEffect(() => {
