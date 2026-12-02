@@ -1,5 +1,5 @@
 import { supabase } from './supabaseClient';
-import { ShiftDefinition, DayScheduleRecord } from '../types/shift';
+import { ShiftDefinition, DayScheduleRecord, MemoMessage } from '../types/shift';
 import { loadShifts, loadSchedules } from './storageService';
 
 const LAST_PING_KEY = 'sunrise_last_supabase_ping';
@@ -45,11 +45,98 @@ export const clearSyncRoomCode = () => {
   localStorage.removeItem('sunrise_sync_room');
 };
 
+/**
+ * 合并双方同一天的交班对话消息，保留历史记录并过滤已删除消息
+ */
+export const mergeDayMessages = (
+  primaryRec: DayScheduleRecord | undefined,
+  secondaryRec: DayScheduleRecord | undefined
+): { sharedMessages: MemoMessage[]; deletedMessageIds: string[]; sharedMemo: string } => {
+  const deletedSet = new Set<string>([
+    ...(primaryRec?.deletedMessageIds || []),
+    ...(secondaryRec?.deletedMessageIds || []),
+  ]);
+
+  const msgMap = new Map<string, MemoMessage>();
+  const addMessages = (rec?: DayScheduleRecord) => {
+    if (!rec) return;
+    const list = rec.sharedMessages || [];
+    for (const m of list) {
+      if (m && m.id && !deletedSet.has(m.id) && !msgMap.has(m.id)) {
+        msgMap.set(m.id, m);
+      }
+    }
+  };
+
+  addMessages(secondaryRec);
+  addMessages(primaryRec);
+
+  const merged = Array.from(msgMap.values()).sort((a, b) => {
+    const ta = a.timestamp || 0;
+    const tb = b.timestamp || 0;
+    if (ta !== tb) return ta - tb;
+    return a.id.localeCompare(b.id);
+  });
+
+  const fallbackMemo = primaryRec?.sharedMemo || secondaryRec?.sharedMemo || '';
+  const sharedMemo = merged.length > 0
+    ? merged.map(m => m.text).join('\n')
+    : fallbackMemo;
+
+  return {
+    sharedMessages: merged,
+    deletedMessageIds: Array.from(deletedSet),
+    sharedMemo,
+  };
+};
+
+/**
+ * 合并两份排班表中的双人交班气泡记录，以 primarySchedules 的排班字段为主，同时保留双方的聊天历史
+ */
+export const mergeSchedulesMessages = (
+  primarySchedules: Record<string, DayScheduleRecord>,
+  secondarySchedules: Record<string, DayScheduleRecord>
+): Record<string, DayScheduleRecord> => {
+  const result: Record<string, DayScheduleRecord> = { ...primarySchedules };
+  const allDates = new Set([
+    ...Object.keys(primarySchedules),
+    ...Object.keys(secondarySchedules),
+  ]);
+
+  for (const dateStr of allDates) {
+    const pri = primarySchedules[dateStr];
+    const sec = secondarySchedules[dateStr];
+    const base = pri || sec;
+    if (!base) continue;
+
+    const { sharedMessages, deletedMessageIds, sharedMemo } = mergeDayMessages(pri, sec);
+    result[dateStr] = {
+      ...base,
+      sharedMessages,
+      deletedMessageIds,
+      sharedMemo,
+    };
+  }
+
+  return result;
+};
+
 export const pushToCloud = async (roomCode: string, schedules?: Record<string, DayScheduleRecord>, shifts?: ShiftDefinition[]) => {
   if (!roomCode) return false;
   try {
-    const currentSchedules = schedules || loadSchedules();
+    let currentSchedules = schedules || loadSchedules();
     const currentShifts = shifts || loadShifts();
+
+    // 推送前先拉取云端现有消息记录并合并，避免覆盖对方刚发出的交班气泡
+    const { data: remoteData } = await supabase
+      .from('sync_rooms')
+      .select('schedules_json')
+      .eq('room_code', roomCode)
+      .maybeSingle();
+
+    if (remoteData?.schedules_json) {
+      currentSchedules = mergeSchedulesMessages(currentSchedules, remoteData.schedules_json);
+    }
 
     const { error } = await supabase
       .from('sync_rooms')

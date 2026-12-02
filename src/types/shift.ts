@@ -27,6 +27,7 @@ export interface MemoMessage {
   senderRole: 'A' | 'B';
   text: string;
   createdAt: string;
+  timestamp?: number;
 }
 
 export interface DayScheduleRecord {
@@ -36,6 +37,7 @@ export interface DayScheduleRecord {
   personalNotes: TaskItem[];
   sharedMemo: string;
   sharedMessages?: MemoMessage[];
+  deletedMessageIds?: string[];
   alarmEnabled: boolean;
 }
 

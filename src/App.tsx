@@ -31,6 +31,7 @@ import {
   acknowledgeSyncChanges,
   loadPendingSyncChanges,
   savePendingSyncChanges,
+  mergeSchedulesMessages,
   SyncChangeSummary,
 } from './services/syncService';
 import { Keyboard } from '@capacitor/keyboard';
@@ -183,13 +184,14 @@ export const App: React.FC = () => {
       return acc;
     }, {} as Record<string, ShiftDefinition>);
     if (cloudSchedules) {
-      const summary = detectSyncChanges(baselineSchedules, cloudSchedules, effectiveShiftsMap, userNames);
+      const mergedSchedules = mergeSchedulesMessages(cloudSchedules, baselineSchedules);
+      const summary = detectSyncChanges(baselineSchedules, mergedSchedules, effectiveShiftsMap, userNames);
       if (summary && summary.fingerprint !== getAckedSyncFingerprint()) {
         savePendingSyncChanges(summary);
         setPendingSyncChanges(summary);
       }
-      setSchedules(cloudSchedules);
-      saveSchedules(cloudSchedules);
+      setSchedules(mergedSchedules);
+      saveSchedules(mergedSchedules);
     }
     if (cloudShifts) {
       setShifts(cloudShifts);

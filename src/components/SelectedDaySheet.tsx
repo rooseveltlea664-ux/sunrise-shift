@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { DayScheduleRecord, ShiftDefinition, TaskItem, MemoMessage } from '../types/shift';
 import { Briefcase, MessageSquare, Bell, Plus, Trash2, Edit3, Check, Send, X } from 'lucide-react';
@@ -23,6 +23,7 @@ export const SelectedDaySheet: React.FC<Props> = ({
   const [newText, setNewText] = useState('');
   const [newMemoText, setNewMemoText] = useState('');
   const [editingPerson, setEditingPerson] = useState<'A' | 'B' | null>(null);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
 
   const currentRecord: DayScheduleRecord = record || {
     dateStr,
@@ -31,38 +32,51 @@ export const SelectedDaySheet: React.FC<Props> = ({
     personalNotes: [],
     sharedMemo: '',
     sharedMessages: [],
+    deletedMessageIds: [],
     alarmEnabled: true,
   };
 
   const chatMessages: MemoMessage[] = React.useMemo(() => {
+    const deletedSet = new Set(currentRecord.deletedMessageIds || []);
     if (currentRecord.sharedMessages && currentRecord.sharedMessages.length > 0) {
-      return currentRecord.sharedMessages;
+      return currentRecord.sharedMessages.filter(m => !deletedSet.has(m.id));
     }
-    if (currentRecord.sharedMemo && currentRecord.sharedMemo.trim()) {
+    const legacyId = `legacy_${dateStr}`;
+    if (currentRecord.sharedMemo && currentRecord.sharedMemo.trim() && !deletedSet.has(legacyId)) {
       return [
         {
-          id: 'legacy_memo',
+          id: legacyId,
           senderRole: userNames.currentUserRole === 'A' ? 'B' : 'A',
           text: currentRecord.sharedMemo.trim(),
           createdAt: '历史留言',
+          timestamp: 0,
         },
       ];
     }
     return [];
-  }, [currentRecord.sharedMessages, currentRecord.sharedMemo, userNames.currentUserRole]);
+  }, [currentRecord.sharedMessages, currentRecord.sharedMemo, currentRecord.deletedMessageIds, dateStr, userNames.currentUserRole]);
+
+  useEffect(() => {
+    if (chatScrollRef.current) {
+      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    }
+  }, [chatMessages.length, dateStr]);
 
   const handleSendMemo = () => {
     const trimmed = newMemoText.trim();
     if (!trimmed) return;
     const now = new Date();
+    const ts = now.getTime();
     const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     const nextMsg: MemoMessage = {
-      id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: `${ts}_${Math.random().toString(36).slice(2, 6)}`,
       senderRole: userNames.currentUserRole,
       text: trimmed,
       createdAt: timeStr,
+      timestamp: ts,
     };
-    const nextMessages = [...chatMessages.filter(m => m.id !== 'legacy_memo' || currentRecord.sharedMessages?.length), nextMsg];
+    // 保留所有历史消息（包括由旧版 sharedMemo 转过来的历史留言），按时间顺序追加
+    const nextMessages = [...chatMessages, nextMsg];
     const summaryText = nextMessages
       .map(m => `${m.senderRole === 'A' ? userNames.userNameA : userNames.userNameB}: ${m.text}`)
       .join('\n');
@@ -75,10 +89,7 @@ export const SelectedDaySheet: React.FC<Props> = ({
   };
 
   const handleDeleteMemo = (msgId: string) => {
-    if (msgId === 'legacy_memo') {
-      onUpdateRecord({ ...currentRecord, sharedMessages: [], sharedMemo: '' });
-      return;
-    }
+    const nextDeleted = Array.from(new Set([...(currentRecord.deletedMessageIds || []), msgId]));
     const nextMessages = chatMessages.filter(m => m.id !== msgId);
     const summaryText = nextMessages
       .map(m => `${m.senderRole === 'A' ? userNames.userNameA : userNames.userNameB}: ${m.text}`)
@@ -86,6 +97,7 @@ export const SelectedDaySheet: React.FC<Props> = ({
     onUpdateRecord({
       ...currentRecord,
       sharedMessages: nextMessages,
+      deletedMessageIds: nextDeleted,
       sharedMemo: summaryText,
     });
   };
@@ -353,60 +365,70 @@ export const SelectedDaySheet: React.FC<Props> = ({
           </span>
         </div>
 
-        <div className="max-h-52 overflow-y-auto space-y-2.5 p-2.5">
+        <div ref={chatScrollRef} className="max-h-56 overflow-y-auto space-y-2.5 p-2.5">
           {chatMessages.length === 0 ? (
             <div className="text-center py-4 text-[10px] text-gray-400">
               还没有交班留言，像微信一样发一条给对方吧～
             </div>
           ) : (
-            chatMessages.map(msg => {
+            chatMessages.map((msg, idx) => {
               const isMine = msg.senderRole === userNames.currentUserRole;
               const senderName = msg.senderRole === 'A' ? userNames.userNameA : userNames.userNameB;
               const avatarChar = (senderName || (msg.senderRole === 'A' ? 'A' : 'B')).slice(0, 1);
+              const prevMsg = idx > 0 ? chatMessages[idx - 1] : null;
+              const showTimeDivider = !prevMsg || prevMsg.createdAt !== msg.createdAt;
               return (
-                <div
-                  key={msg.id}
-                  className={`flex items-start gap-2 ${isMine ? 'flex-row-reverse' : 'flex-row'}`}
-                >
-                  {/* 微信风格圆角头像 */}
+                <React.Fragment key={msg.id}>
+                  {showTimeDivider && (
+                    <div className="flex justify-center my-1">
+                      <span className="text-[9px] text-gray-500 dark:text-zinc-400 bg-black/5 dark:bg-white/10 px-2 py-0.5 rounded-full">
+                        {msg.createdAt}
+                      </span>
+                    </div>
+                  )}
                   <div
-                    className={`w-7 h-7 rounded-lg flex items-center justify-center text-[11px] font-bold shrink-0 shadow-sm ${
-                      isMine
-                        ? 'bg-gradient-to-br from-sunrise-500 to-sunrise-600 text-white'
-                        : 'bg-gradient-to-br from-tealpartner-500 to-tealpartner-600 text-white'
-                    }`}
+                    className={`flex items-start gap-2 ${isMine ? 'flex-row-reverse' : 'flex-row'}`}
                   >
-                    {avatarChar}
-                  </div>
+                    {/* 微信风格圆角头像 */}
+                    <div
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center text-[11px] font-bold shrink-0 shadow-sm ${
+                        isMine
+                          ? 'bg-gradient-to-br from-sunrise-500 to-sunrise-600 text-white'
+                          : 'bg-gradient-to-br from-tealpartner-500 to-tealpartner-600 text-white'
+                      }`}
+                    >
+                      {avatarChar}
+                    </div>
 
-                  {/* 昵称、时间与聊天气泡 */}
-                  <div className={`flex flex-col max-w-[75%] ${isMine ? 'items-end' : 'items-start'}`}>
-                    <div className="text-[9px] text-gray-400 mb-0.5 px-0.5">
-                      {senderName} · {msg.createdAt}
-                    </div>
-                    <div className={`flex items-center gap-1 group ${isMine ? 'flex-row-reverse' : 'flex-row'}`}>
-                      <div
-                        className={`relative px-3 py-1.5 rounded-xl text-[11.5px] leading-snug break-words shadow-sm ${
-                          isMine
-                            ? 'bg-[#95EC69] text-gray-900 rounded-tr-none'
-                            : 'bg-white dark:bg-zinc-800 text-gray-800 dark:text-zinc-100 rounded-tl-none'
-                        }`}
-                      >
-                        {msg.text}
+                    {/* 昵称与聊天气泡 */}
+                    <div className={`flex flex-col max-w-[75%] ${isMine ? 'items-end' : 'items-start'}`}>
+                      <div className="text-[9px] text-gray-400 mb-0.5 px-0.5">
+                        {senderName}
                       </div>
-                      {isMine && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteMemo(msg.id)}
-                          title="撤回/删除"
-                          className="p-0.5 text-gray-400 hover:text-red-500 opacity-60 hover:opacity-100 transition-opacity"
+                      <div className={`flex items-center gap-1 group ${isMine ? 'flex-row-reverse' : 'flex-row'}`}>
+                        <div
+                          className={`relative px-3 py-1.5 rounded-xl text-[11.5px] leading-snug break-words shadow-sm ${
+                            isMine
+                              ? 'bg-[#95EC69] text-gray-900 rounded-tr-none'
+                              : 'bg-white dark:bg-zinc-800 text-gray-800 dark:text-zinc-100 rounded-tl-none'
+                          }`}
                         >
-                          <X className="w-3 h-3" />
-                        </button>
-                      )}
+                          {msg.text}
+                        </div>
+                        {isMine && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteMemo(msg.id)}
+                            title="撤回/删除"
+                            className="p-0.5 text-gray-400 hover:text-red-500 opacity-60 hover:opacity-100 transition-opacity"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
+                </React.Fragment>
               );
             })
           )}
