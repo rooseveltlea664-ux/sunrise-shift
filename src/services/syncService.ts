@@ -39,10 +39,49 @@ export const getSyncRoomCode = (): string | null => {
 
 export const setSyncRoomCode = (code: string) => {
   localStorage.setItem('sunrise_sync_room', code);
+  window.dispatchEvent(new Event('sunrise-sync-room-changed'));
 };
 
 export const clearSyncRoomCode = () => {
   localStorage.removeItem('sunrise_sync_room');
+  window.dispatchEvent(new Event('sunrise-sync-room-changed'));
+};
+
+/**
+ * 订阅云端房间实时变更 (Supabase Realtime WebSocket)
+ */
+export const subscribeToRoom = (
+  roomCode: string,
+  onUpdate: (data: { schedules_json?: Record<string, DayScheduleRecord>; shifts_json?: ShiftDefinition[]; updated_at?: string }) => void
+) => {
+  if (!roomCode) return () => {};
+  const channel = supabase
+    .channel(`sync_room_${roomCode}`)
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'sync_rooms',
+        filter: `room_code=eq.${roomCode}`,
+      },
+      (payload) => {
+        const record = payload.new as {
+          schedules_json?: Record<string, DayScheduleRecord>;
+          shifts_json?: ShiftDefinition[];
+          updated_at?: string;
+        } | undefined;
+        if (record && (record.schedules_json || record.shifts_json)) {
+          markSupabaseActive();
+          onUpdate(record);
+        }
+      }
+    )
+    .subscribe();
+
+  return () => {
+    supabase.removeChannel(channel);
+  };
 };
 
 /**

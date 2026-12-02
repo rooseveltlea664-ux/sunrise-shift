@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ShiftDefinition,
@@ -32,6 +32,7 @@ import {
   loadPendingSyncChanges,
   savePendingSyncChanges,
   mergeSchedulesMessages,
+  subscribeToRoom,
   SyncChangeSummary,
 } from './services/syncService';
 import { Keyboard } from '@capacitor/keyboard';
@@ -90,6 +91,22 @@ export const App: React.FC = () => {
   const [isAlarmModalOpen, setIsAlarmModalOpen] = useState(false);
   const [alarms, setAlarms] = useState<AlarmSettings>(() => loadAlarms());
   const [pendingSyncChanges, setPendingSyncChanges] = useState<SyncChangeSummary | null>(() => loadPendingSyncChanges());
+  const [activeRoomCode, setActiveRoomCode] = useState<string | null>(() => getSyncRoomCode());
+
+  const schedulesRef = useRef(schedules);
+  schedulesRef.current = schedules;
+  const shiftsRef = useRef(shifts);
+  shiftsRef.current = shifts;
+  const userNamesRef = useRef(userNames);
+  userNamesRef.current = userNames;
+  const lastCloudUpdatedAtRef = useRef<string>('');
+  const isPushingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const onRoomChanged = () => setActiveRoomCode(getSyncRoomCode());
+    window.addEventListener('sunrise-sync-room-changed', onRoomChanged);
+    return () => window.removeEventListener('sunrise-sync-room-changed', onRoomChanged);
+  }, []);
 
   // 外观个性化状态
   const [font, setFont] = useState<AppFontFamily>('modern');
@@ -176,16 +193,20 @@ export const App: React.FC = () => {
   const applyCloudData = (
     cloudSchedules: Record<string, DayScheduleRecord> | undefined,
     cloudShifts: ShiftDefinition[] | undefined,
-    baselineSchedules: Record<string, DayScheduleRecord>
+    baselineSchedules: Record<string, DayScheduleRecord>,
+    remoteUpdatedAt?: string
   ) => {
-    const effectiveShifts = cloudShifts || shifts;
+    if (remoteUpdatedAt) {
+      lastCloudUpdatedAtRef.current = remoteUpdatedAt;
+    }
+    const effectiveShifts = cloudShifts || shiftsRef.current;
     const effectiveShiftsMap = effectiveShifts.reduce((acc, s) => {
       acc[s.id] = s;
       return acc;
     }, {} as Record<string, ShiftDefinition>);
     if (cloudSchedules) {
       const mergedSchedules = mergeSchedulesMessages(cloudSchedules, baselineSchedules);
-      const summary = detectSyncChanges(baselineSchedules, mergedSchedules, effectiveShiftsMap, userNames);
+      const summary = detectSyncChanges(baselineSchedules, mergedSchedules, effectiveShiftsMap, userNamesRef.current);
       if (summary && summary.fingerprint !== getAckedSyncFingerprint()) {
         savePendingSyncChanges(summary);
         setPendingSyncChanges(summary);
@@ -198,6 +219,50 @@ export const App: React.FC = () => {
       saveShifts(cloudShifts);
     }
   };
+
+  // 无感实时双向同步：Supabase Realtime WebSocket + 10秒可见轮询 + 切回前台/联网即时拉取
+  useEffect(() => {
+    if (!activeRoomCode) return;
+
+    const pullLatestIfChanged = async () => {
+      if (isPushingRef.current) return;
+      const data = await pullFromCloud(activeRoomCode);
+      if (!data || isPushingRef.current) return;
+      if (data.updated_at && data.updated_at === lastCloudUpdatedAtRef.current) return;
+      if (data.schedules_json || data.shifts_json) {
+        applyCloudData(data.schedules_json, data.shifts_json, schedulesRef.current, data.updated_at);
+      }
+    };
+
+    const unsubscribe = subscribeToRoom(activeRoomCode, (data) => {
+      if (isPushingRef.current) return;
+      if (data.updated_at && data.updated_at === lastCloudUpdatedAtRef.current) return;
+      applyCloudData(data.schedules_json, data.shifts_json, schedulesRef.current, data.updated_at);
+    });
+
+    const pollTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        pullLatestIfChanged();
+      }
+    }, 10000);
+
+    const onWake = () => {
+      if (document.visibilityState === 'visible') {
+        pullLatestIfChanged();
+      }
+    };
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('focus', pullLatestIfChanged);
+    window.addEventListener('online', pullLatestIfChanged);
+
+    return () => {
+      unsubscribe();
+      clearInterval(pollTimer);
+      document.removeEventListener('visibilitychange', onWake);
+      window.removeEventListener('focus', pullLatestIfChanged);
+      window.removeEventListener('online', pullLatestIfChanged);
+    };
+  }, [activeRoomCode]);
 
   // Supabase 后台保活机制：启动时、切回前台时及定时检查心跳
   useEffect(() => {
@@ -246,7 +311,7 @@ export const App: React.FC = () => {
       if (rc) {
         pullFromCloud(rc).then(data => {
           if (data && (data.schedules_json || data.shifts_json)) {
-            applyCloudData(data.schedules_json, data.shifts_json, loaded);
+            applyCloudData(data.schedules_json, data.shifts_json, loaded, data.updated_at);
           }
         });
       }
@@ -283,17 +348,26 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const pushSchedulesSafely = (nextSchedules: Record<string, DayScheduleRecord>, nextShifts: ShiftDefinition[]) => {
+    const rc = getSyncRoomCode();
+    if (!rc) return;
+    isPushingRef.current = true;
+    pushToCloud(rc, nextSchedules, nextShifts).finally(() => {
+      isPushingRef.current = false;
+    });
+  };
+
   const handleUpdateRecord = (updated: DayScheduleRecord) => {
     const next = { ...schedules, [updated.dateStr]: updated };
     setSchedules(next);
     saveSchedules(next);
-    pushToCloud(getSyncRoomCode() || '', next, shifts);
+    pushSchedulesSafely(next, shifts);
   };
 
   const handleSaveShifts = (updatedShifts: ShiftDefinition[]) => {
     setShifts(updatedShifts);
     saveShifts(updatedShifts);
-    pushToCloud(getSyncRoomCode() || '', schedules, updatedShifts);
+    pushSchedulesSafely(schedules, updatedShifts);
   };
 
   const handleApplyGenerated = (newRecords: Record<string, DayScheduleRecord>, applyToA: boolean, applyToB: boolean) => {
@@ -316,7 +390,7 @@ export const App: React.FC = () => {
     setSchedules(merged);
     saveSchedules(merged);
     syncAlarmsNatively(merged, alarms, shiftsMap, userNames);
-    pushToCloud(getSyncRoomCode() || '', merged, shifts);
+    pushSchedulesSafely(merged, shifts);
   };
 
   const handleUploadWallpaper = (file: File) => {
